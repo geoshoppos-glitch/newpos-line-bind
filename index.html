@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>會員綁定</title>
+    <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <style>
+      body { font-family: sans-serif; margin: 0; padding: 24px; background: #f5f5f7; color: #1c1c1e; }
+      .card { max-width: 420px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 24px; }
+      h1 { font-size: 22px; margin: 0 0 12px; }
+      p { line-height: 1.6; }
+      input { width: 100%; box-sizing: border-box; font-size: 22px; padding: 12px; margin: 8px 0 16px; border: 1px solid #d1d1d6; border-radius: 10px; text-align: center; letter-spacing: 6px; }
+      button { width: 100%; font-size: 18px; padding: 14px; border: 0; border-radius: 10px; background: #06c755; color: #fff; }
+      button:disabled { background: #c7c7cc; }
+      .msg { margin-top: 16px; font-weight: bold; }
+      .err { color: #ff3b30; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>會員綁定</h1>
+      <p>請輸入會員手機的末三碼，完成後即可收到消費通知。</p>
+      <div id="form" hidden>
+        <input id="tail" type="tel" maxlength="3" inputmode="numeric" placeholder="末三碼" />
+        <button id="go">確認綁定</button>
+      </div>
+      <div id="msg" class="msg"></div>
+    </div>
+    <script>
+      var GAS = 'https://script.google.com/macros/s/AKfycbzA6THryeGcUrQJitLsnc8ZtD7BJBpwaKB-x7LQule4rXCH3-E8AAbfZZGqAAYffztw/exec';
+      var STORE = '', CODE = '';
+      var msg = document.getElementById('msg');
+      function say(t, bad) { msg.textContent = t; msg.className = 'msg' + (bad ? ' err' : ''); }
+      function fail(t) { say(t, true); document.getElementById('form').hidden = true; }
+      function readParams() {
+        var q = new URLSearchParams(location.search);
+        var out = { liff: q.get('liff') || '', store: q.get('store') || '', code: q.get('code') || '' };
+        var st = q.get('liff.state') || '';
+        if (st) {
+          if (st.charAt(0) === '?') st = st.slice(1);
+          var s = new URLSearchParams(st);
+          out.liff = out.liff || s.get('liff') || '';
+          out.store = out.store || s.get('store') || '';
+          out.code = out.code || s.get('code') || '';
+        }
+        return out;
+      }
+      function jsonp(data) {
+        return new Promise(function (resolve, reject) {
+          var cb = 'cb' + Date.now() + Math.floor(Math.random() * 1000);
+          var s = document.createElement('script');
+          var t = setTimeout(function () { cleanup(); reject(); }, 20000);
+          function cleanup() { clearTimeout(t); delete window[cb]; if (s.parentNode) s.parentNode.removeChild(s); }
+          window[cb] = function (j) { cleanup(); resolve(j); };
+          s.onerror = function () { cleanup(); reject(); };
+          s.src = GAS + '?' + new URLSearchParams(Object.assign({ action: 'bind', callback: cb }, data)).toString();
+          document.body.appendChild(s);
+        });
+      }
+      var p = readParams();
+      STORE = p.store;
+      CODE = p.code;
+      if (!/^[0-9A-Za-z-]{5,40}$/.test(p.liff) || !/^[0-9A-Za-z]{1,64}$/.test(STORE) || !/^\d{6}$/.test(CODE)) {
+        fail('連結不完整，請回到 POS 重新產生 QR Code。');
+      } else {
+        liff.init({ liffId: p.liff }).then(function () {
+          if (!liff.isLoggedIn()) { liff.login(); return; }
+          return liff.getProfile().then(function (me) {
+            document.getElementById('form').hidden = false;
+            document.getElementById('go').onclick = function () { send(me.userId); };
+          });
+        }).catch(function () { fail('無法連線到 LINE，請重新開啟。'); });
+      }
+      function send(uid) {
+        var tail = document.getElementById('tail').value.trim();
+        if (!/^\d{3}$/.test(tail)) { say('請輸入 3 位數字。', true); return; }
+        document.getElementById('go').disabled = true;
+        say('處理中…');
+        jsonp({ store: STORE, code: CODE, tail: tail, uid: uid }).then(function (j) {
+          if (j.ok) { fail('綁定完成，請回到櫃台確認。'); document.getElementById('msg').className = 'msg'; return; }
+          document.getElementById('go').disabled = false;
+          var t = { mismatch: '末三碼不正確，請再試一次。', expired: '綁定碼已失效，請回到 POS 重新產生。', used: '這組綁定碼已經使用過。' }[j.error];
+          if (j.error === 'mismatch') say(t, true); else fail(t || '綁定失敗，請稍後再試。');
+        }).catch(function () { document.getElementById('go').disabled = false; say('網路錯誤，請再試一次。', true); });
+      }
+    </script>
+  </body>
+</html>
